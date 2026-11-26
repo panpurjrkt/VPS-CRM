@@ -23,24 +23,62 @@
   site) once the app has opened, so a home-screen icon that lost the address still works; branch and owner links are never kept.
 -->
 <style>
-:root{--bg:#F4F9FD;--panel:#FFFFFF;--ink:#0C1322;--muted:#5B6476;color-scheme:light dark}
+:root{--bg:#F4F9FD;--panel:#FFFFFF;--ink:#0C1322;--muted:#5B6476;--canvas:var(--bg);color-scheme:light dark}
 @media (prefers-color-scheme:dark){:root{--bg:#0C1322;--panel:#151E31;--ink:#E8EEF8;--muted:#98A2B5}}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Noto Sans Thai",sans-serif;overflow:hidden}
-/* The app sits clear of the iPhone home bar and the notch sides (landscape): inside a frame the app cannot see the safe area itself. */
-#app{position:fixed;top:0;left:env(safe-area-inset-left,0px);right:env(safe-area-inset-right,0px);bottom:env(safe-area-inset-bottom,0px);width:auto;height:calc(100% - env(safe-area-inset-bottom,0px));border:0;display:block;background:var(--bg)}
+/* The app sits clear of the iPhone home bar and the notch sides (landscape): inside a frame the app cannot see the safe area itself.
+   An iframe is a replaced element: width:auto would make it 300px wide whatever left/right say, so the width is spelled out. */
+#app{position:fixed;top:0;left:env(safe-area-inset-left,0px);right:env(safe-area-inset-right,0px);bottom:env(safe-area-inset-bottom,0px);width:calc(100% - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px));height:calc(100% - env(safe-area-inset-bottom,0px));border:0;display:block;background:var(--bg)}
 #bar{position:fixed;left:0;right:0;bottom:0;height:env(safe-area-inset-bottom,0px);background:var(--panel)}
 #wait{position:fixed;inset:0;display:grid;place-items:center;background:var(--bg);transition:opacity .25s ease;z-index:2}
 #wait.done{opacity:0;pointer-events:none}
 #wait .in{display:grid;justify-items:center;gap:18px;padding:24px;text-align:center}
 #wait img{width:88px;height:88px;border-radius:22px;animation:breathe 1.6s ease-in-out infinite}
 #wait p{margin:0;color:var(--muted);font-size:15px;line-height:1.5}
-#wait button{font:inherit;font-weight:600;border:0;border-radius:12px;padding:10px 18px;background:#ef6166;color:#fff;cursor:pointer}
+/* ink text on the coral button: 5.8:1 in both themes (white on it is under 4.5:1) */
+#wait button{font:inherit;font-weight:600;border:0;border-radius:12px;padding:10px 18px;min-height:44px;background:#ef6166;color:#0C1322;cursor:pointer}
+#wait.err img{animation:none}
+/* "still opening" caption: above the logo splash (z-index 400) */
+#slow{position:fixed;left:0;right:0;bottom:calc(12vh + env(safe-area-inset-bottom,0px));z-index:450;text-align:center;color:var(--muted);font-size:15px;line-height:1.5;pointer-events:none}
+#slow[hidden]{display:none}
+#slow .d{display:inline-flex;gap:4px;margin-left:6px;vertical-align:middle}
+#slow .d i{width:5px;height:5px;border-radius:50%;background:currentColor;animation:pulse 1.2s ease-in-out infinite}
+#slow .d i:nth-child(2){animation-delay:.2s}#slow .d i:nth-child(3){animation-delay:.4s}
+@keyframes pulse{0%,80%,100%{opacity:.25}40%{opacity:1}}
 @keyframes breathe{50%{transform:scale(.94);opacity:.85}}
-@media (prefers-reduced-motion:reduce){#wait img{animation:none}}
+@media (prefers-reduced-motion:reduce){#wait img{animation:none}#slow .d i{animation:none;opacity:.6}}
 </style>
 </head>
 <body>
-<div id="wait"><div class="in"><img src="apple-touch-icon.png" alt="VPS"><p id="msg" hidden></p><button id="retry" hidden>ลองใหม่</button></div></div>
+<!-- The brush-writing VPS logo plays on every open while Google starts the app (build.js puts logo-top.html here and logo.html
+     at the end). It holds on the finished logo until the app says it is ready (VPS_SPLASH_HOLD below), then fades into the app. -->
+<script>window.VPS_SPLASH_ALWAYS=true;</script>
+<style>
+:root{--vps-a:#f6676a;--vps-b:#ef6166}
+:root[data-theme=dark]{--vps-a:#ffffff;--vps-b:#ffffff}
+#vps-splash{position:fixed;inset:0;z-index:400;display:grid;place-items:center;background:var(--canvas,#F4F9FD);transition:background-color .4s ease,opacity .25s ease;cursor:pointer}
+#vps-splash.going{background-color:transparent;pointer-events:none}
+#vps-stage{position:relative;width:min(82vw,560px);aspect-ratio:1020/520;will-change:transform}
+#vps-cv{position:absolute;inset:0;width:100%;height:100%;display:block}
+.vps-intro [data-vpslogo-target]{opacity:0}
+[data-vpslogo] svg{display:block;width:100%;height:100%}
+.brand .logo.vpslogo{width:72px;height:36px;border-radius:0;background:none;box-shadow:none}
+.pbrand .logo.vpslogo{width:64px;height:32px;border-radius:0;background:none}
+.mlogo{display:none}
+@media (max-width:899px){.tbl .tbt{display:none}.mlogo{display:block;width:52px;height:26px;flex:none}.brand .logo.vpslogo{width:60px;height:30px}}
+</style>
+<div id="vps-splash" hidden aria-hidden="true"><div id="vps-stage"><canvas id="vps-cv"></canvas></div></div>
+<script>
+/* VPS brush logo: the full splash plays once a day on each device (localStorage date), then shrinks into the logo at the top left. */
+(function(){try{if(!document.documentElement.dataset.theme){var t=localStorage.getItem('vps2-theme')||JSON.parse(localStorage.getItem(Object.keys(localStorage).find(function(k){return /settings/.test(k)})||'null')||'{}').theme||'system';document.documentElement.dataset.theme=t==='dark'||(t!=='light'&&matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light'}}catch(e){}
+  var d=new Date(),day=d.getFullYear()+"-"+(d.getMonth()+1)+"-"+d.getDate(),seen=false;window.VPS_SPLASH_DAY=day;try{seen=localStorage.getItem("vps-splash-day")===day}catch(e){}
+  if((window.VPS_SPLASH_ALWAYS||!seen)&&!matchMedia("(prefers-reduced-motion: reduce)").matches){document.documentElement.classList.add("vps-intro");document.getElementById("vps-splash").hidden=false}})();
+</script>
+
+<style>.mi[hidden],.mnav button[hidden]{display:none!important}</style>
+
+<div id="wait"><div class="in"><img src="apple-touch-icon.png" alt="VPS"><p id="msg" hidden role="status"></p><button id="retry" hidden>ลองใหม่</button></div></div>
+<div id="slow" hidden role="status" aria-live="polite"><span id="slowt"></span><span class="d" aria-hidden="true"><i></i><i></i><i></i></span></div>
 <div id="bar"></div>
 <script>
 (function () {
@@ -50,7 +88,18 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font-family
   var EXEC = /^https:\/\/script\.google\.com\/(?:macros\/s\/|a\/[\w.-]+\/macros\/s\/|a\/macros\/[\w.-]+\/s\/)[\w-]+\/exec$/;
   var LOCAL = /^http:\/\/localhost:\d+\/$/;
   var wait = document.getElementById('wait'), msg = document.getElementById('msg'), retry = document.getElementById('retry');
-  function say(text, canRetry) { msg.textContent = text; msg.hidden = false; retry.hidden = !canRetry; }
+  var slow = document.getElementById('slow'), slowt = document.getElementById('slowt');
+  var OFFLINE = 'ไม่มีอินเทอร์เน็ต · ต่อเน็ตแล้วกด ลองใหม่';
+  function isOff() { return typeof navigator !== 'undefined' && navigator.onLine === false; }
+  // the logo splash (if it plays) waits on the finished logo until the app is shown or something has to be said
+  var splashEnd = null, splashFree = false;
+  window.VPS_SPLASH_HOLD = function (end) { if (splashFree) end(); else splashEnd = end; };
+  function freeSplash() { splashFree = true; if (splashEnd) { var f = splashEnd; splashEnd = null; f(); } }
+  // the "still opening" caption: 3 s after the app was asked for, then a longer wait at 8 s; any message or ready hides it
+  var cap1 = null, cap2 = null;
+  function caption(text) { if (!slow) return; slowt.textContent = text; slow.hidden = false; }
+  function stopCaption() { clearTimeout(cap1); clearTimeout(cap2); if (slow) slow.hidden = true; }
+  function say(text, canRetry) { stopCaption(); msg.textContent = text; msg.hidden = false; retry.hidden = !canRetry; wait.classList.add('err'); freeSplash(); }
 
   // The part of the link that says which branch (b + k), salesperson (p + k), the owner page (o) or the demo.
   // Only a personal link is kept on this device, and only once the app has really opened (the ready message below), so a
@@ -77,39 +126,479 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font-family
     return /^https:\/\/[\w-]+(\.[\w-]+)*\.googleusercontent\.com$/.test(origin) || origin === 'https://script.google.com' ||
       (LOCAL.test(APP) && origin === APP.replace(/\/$/, ''));
   }
-  var frame = null, ready = false, slow = null, afterLoad = null;
-  function failed() { say('เปิดแอปไม่ได้ · ลองใหม่ หรือแจ้งผู้จัดการ', true); }
+  var frame = null, ready = false, slow_ = null, afterLoad = null;
+  function failed() { say(new URLSearchParams(qs).has('o') ? 'เปิดแอปไม่ได้ · เช็กอินเทอร์เน็ตแล้วกด ลองใหม่' : 'เปิดแอปไม่ได้ · ลองใหม่ หรือแจ้งผู้จัดการ', true); }
+  function offline() { clearTimeout(slow_), clearTimeout(afterLoad); say(OFFLINE, true); }
   addEventListener('message', function (e) {
     if (ready || !frame || !e.data || !fromApp(e.origin)) return;
     if (e.data.vps === 'bad') {
       // the app said the link is wrong or was stopped: say so, and forget it if it is the one kept on this device
-      ready = true; clearTimeout(slow); clearTimeout(afterLoad);
+      ready = true; clearTimeout(slow_); clearTimeout(afterLoad); stopCaption();
       try { if (localStorage.getItem(SAVED) === qs) localStorage.removeItem(SAVED); } catch (x) {}
       say('ลิงก์นี้ใช้ไม่ได้แล้ว · ขอลิงก์ใหม่จากผู้จัดการ', false);
       return;
     }
     if (e.data.vps !== 'ready') return;
-    ready = true; clearTimeout(slow); clearTimeout(afterLoad);
+    ready = true; clearTimeout(slow_); clearTimeout(afterLoad); stopCaption();
     if (toSave) { try { localStorage.setItem(SAVED, toSave); } catch (x) {} }
     wait.classList.add('done');
+    freeSplash();
+    if (frame.focus) frame.focus(); // keyboard goes straight into the app (PIN box)
   });
   function open() {
-    msg.hidden = true; retry.hidden = true; wait.classList.remove('done');
+    if (isOff()) { offline(); return; } // no internet: say so at once, do not wait for a timeout
+    msg.hidden = true; retry.hidden = true; wait.classList.remove('done'); wait.classList.remove('err');
     if (frame) frame.remove();
-    ready = false; clearTimeout(slow); clearTimeout(afterLoad);
+    ready = false; clearTimeout(slow_); clearTimeout(afterLoad); stopCaption();
     frame = document.createElement('iframe');
     frame.id = 'app'; frame.title = 'VPS Leads';
     frame.allow = 'clipboard-read; clipboard-write; fullscreen';
     frame.referrerPolicy = 'no-referrer';
     // a loaded frame is not an opened app (Google's error pages load too): wait for the ready message, 12 s after load at most
     frame.addEventListener('load', function () { clearTimeout(afterLoad); afterLoad = setTimeout(function () { if (!ready) failed(); }, 12000); });
-    frame.src = APP + qs;
+    frame.src = APP + qs + '&h=1'; // h=1: the app skips its own logo splash, this page has just played it
     document.body.appendChild(frame);
-    slow = setTimeout(function () { if (!ready) failed(); }, 20000);
+    slow_ = setTimeout(function () { if (!ready) failed(); }, 20000);
+    cap1 = setTimeout(function () { if (!ready) caption('กำลังเปิดแอป…'); }, 3000);
+    cap2 = setTimeout(function () { if (!ready) caption('เน็ตช้า · รออีกสักครู่…'); }, 8000);
   }
+  // connection comes back while we were waiting or showing "no internet": try again by itself
+  addEventListener('online', function () { if (!ready) open(); });
+  addEventListener('offline', function () { if (!ready) offline(); });
   retry.addEventListener('click', open);
   open();
 })();
 </script>
+<script>
+/* The VPS brush-writing engine, from images/index-v3-1s-20261125-171240.html (GSAP replaced by requestAnimationFrame). */
+(() => {
+  /* =====================================================================
+     The logo, traced from images/Pastel Coral VPS Script Logo.png into a
+     vector outline (in the PNG's pixel coordinates). No external files.
+     ===================================================================== */
+  const LOGO_D = "M925.5 188.0 929.0 187.6 943.9 187.7 949.5 189.0 955.2 191.3 958.9 193.6 961.7 195.8 965.9 200.6 968.5 205.0 970.3 211.1 970.3 223.9 969.1 229.6 966.2 237.7 958.5 252.9 939.6 286.1 934.2 296.7 932.7 300.3 932.4 305.0 933.5 309.0 935.5 312.0 938.3 314.3 940.3 315.0 944.0 315.2 945.7 315.0 948.6 314.1 950.5 313.0 953.4 310.9 959.2 305.7 962.1 301.6 970.9 287.4 975.1 278.6 978.0 273.6 983.9 260.3 989.1 251.6 994.6 245.1 999.0 241.5 1002.2 239.7 1006.6 238.1 1009.0 237.6 1017.0 237.5 1019.7 237.8 1023.3 239.2 1026.4 241.1 1030.9 244.6 1034.0 248.5 1035.7 251.7 1037.0 255.4 1038.6 263.0 1039.0 266.4 1039.1 277.7 1036.2 295.4 1036.5 296.0 1037.6 295.1 1042.1 286.6 1050.3 272.8 1055.3 265.8 1064.0 254.5 1076.4 241.9 1080.6 238.0 1091.1 230.6 1095.4 227.9 1108.2 221.7 1117.2 218.6 1122.0 217.4 1135.7 215.0 1145.0 214.8 1153.4 215.0 1165.6 217.0 1173.9 219.5 1182.0 222.4 1190.3 227.2 1197.5 232.0 1203.5 237.0 1209.4 243.1 1212.5 247.0 1215.5 251.0 1217.8 254.7 1223.3 266.3 1226.2 275.3 1228.2 284.1 1229.3 294.0 1229.3 321.0 1228.6 326.0 1228.2 331.9 1227.3 337.9 1224.9 349.2 1225.2 350.7 1232.4 346.9 1242.5 340.0 1255.2 330.6 1267.5 320.0 1268.1 318.2 1266.4 304.0 1266.6 288.1 1267.9 280.4 1269.5 275.1 1272.8 266.3 1276.3 258.9 1279.0 254.4 1285.3 245.8 1295.1 235.6 1304.6 228.1 1317.6 220.1 1326.8 215.3 1334.6 212.1 1349.6 207.2 1357.4 205.0 1368.3 203.0 1376.2 202.0 1388.6 201.0 1397.0 200.8 1402.9 200.9 1412.8 201.9 1424.6 204.0 1431.8 205.8 1438.3 208.2 1445.4 211.2 1456.1 217.4 1460.0 220.5 1468.1 228.4 1471.2 232.3 1474.6 237.9 1477.3 244.2 1479.0 249.5 1480.2 255.2 1480.3 260.0 1480.2 268.9 1479.1 274.7 1476.6 283.0 1473.8 289.3 1468.6 297.1 1465.3 300.8 1461.6 304.1 1455.4 307.9 1450.5 310.0 1445.8 311.2 1436.0 311.4 1433.5 311.0 1429.8 309.6 1427.3 308.2 1424.7 305.8 1422.8 302.7 1422.3 299.0 1422.4 295.1 1424.9 285.6 1425.1 283.0 1425.2 273.1 1424.2 268.3 1423.2 265.3 1421.9 262.6 1419.4 259.1 1414.4 254.1 1409.7 250.9 1404.0 248.5 1400.9 247.5 1395.0 246.5 1384.0 246.3 1376.3 247.8 1368.8 250.3 1365.6 252.1 1362.0 254.5 1358.1 257.6 1355.7 260.2 1353.6 263.1 1351.8 266.3 1349.4 274.1 1349.1 283.0 1350.1 289.4 1352.8 295.7 1358.4 306.1 1366.2 316.3 1372.4 323.1 1412.3 360.2 1425.0 373.5 1430.4 380.1 1440.4 393.2 1442.6 396.9 1449.8 410.7 1452.2 417.3 1454.3 424.2 1455.4 429.1 1456.5 436.0 1456.7 450.0 1456.5 458.0 1455.4 465.9 1454.5 469.9 1450.1 484.7 1447.4 490.8 1443.6 498.1 1440.6 503.1 1433.2 513.7 1422.1 525.6 1414.2 532.7 1399.5 543.0 1393.8 546.4 1382.5 552.0 1372.7 556.1 1363.8 559.3 1353.8 562.3 1344.8 564.3 1331.0 566.5 1320.0 567.4 1297.0 567.4 1285.1 566.4 1278.1 565.3 1268.1 563.4 1257.2 560.3 1245.0 555.5 1235.7 550.8 1226.2 544.3 1216.7 535.8 1210.2 527.3 1206.1 520.4 1203.3 514.1 1199.7 502.8 1198.4 495.0 1198.4 486.0 1198.7 478.1 1199.6 472.1 1200.8 467.3 1204.0 457.6 1209.0 447.5 1214.6 439.1 1221.7 431.2 1227.4 425.9 1238.5 418.0 1245.0 414.5 1257.2 409.5 1264.1 407.6 1271.0 406.6 1281.0 406.6 1286.8 407.7 1289.8 408.7 1293.2 410.3 1295.4 412.1 1296.9 413.7 1298.2 416.4 1298.6 419.0 1298.3 421.8 1296.9 425.4 1294.6 428.1 1290.9 431.4 1282.8 439.3 1277.9 446.4 1275.0 452.5 1273.0 458.5 1271.7 464.2 1271.5 477.0 1272.7 482.8 1275.1 489.4 1278.3 495.2 1282.7 500.8 1286.7 504.8 1290.1 507.4 1295.4 510.1 1303.3 513.1 1307.2 514.1 1316.0 515.3 1323.9 515.2 1330.7 514.1 1338.4 511.9 1344.8 509.3 1348.7 507.2 1355.9 502.4 1360.5 498.0 1363.7 494.2 1368.4 486.9 1370.4 482.8 1372.5 476.8 1374.0 469.7 1374.3 461.0 1374.0 455.4 1372.8 449.5 1371.7 445.9 1367.0 434.5 1361.8 425.7 1353.4 415.1 1344.5 406.0 1331.0 393.5 1319.8 384.7 1316.2 381.3 1303.6 370.9 1291.3 358.2 1285.9 351.6 1284.8 350.9 1284.2 350.9 1283.2 351.7 1279.8 355.4 1264.5 370.0 1253.8 378.3 1248.0 383.5 1230.5 396.0 1221.4 401.8 1209.6 408.2 1197.1 415.6 1185.0 431.4 1174.4 442.9 1165.8 451.3 1162.4 453.9 1159.3 456.8 1150.0 464.5 1139.8 471.3 1126.0 479.5 1120.7 482.1 1112.3 485.8 1105.5 488.0 1093.8 491.2 1080.9 493.1 1065.0 493.2 1054.2 492.1 1043.2 489.2 1036.6 486.9 1031.7 484.8 1019.9 477.6 1014.2 473.3 1010.1 469.4 1009.0 468.9 1008.5 469.0 1006.8 473.3 1000.2 501.7 998.2 507.8 992.1 530.7 989.1 539.6 987.0 547.5 975.5 580.0 967.2 597.7 959.1 611.6 953.5 618.9 945.7 627.2 940.1 631.6 933.3 635.8 927.3 638.9 922.8 640.4 917.0 641.6 905.1 641.4 899.7 639.8 896.3 638.3 893.2 636.3 890.3 633.2 888.6 630.9 886.1 626.4 885.0 623.5 883.8 617.9 884.0 604.4 884.9 598.3 886.7 590.1 890.8 577.3 906.9 535.3 914.0 517.6 917.1 507.7 925.5 483.9 934.1 456.5 936.0 451.5 942.1 429.5 945.0 420.6 950.0 401.3 952.0 394.7 956.0 377.4 957.9 371.3 963.9 346.5 963.9 345.2 963.6 344.8 962.4 344.9 957.2 348.7 949.3 352.8 944.7 354.2 939.0 355.3 930.1 355.2 925.2 354.2 921.4 353.0 918.2 351.4 912.7 347.1 912.1 347.1 911.2 347.8 905.0 360.4 894.8 383.3 890.3 392.8 864.9 450.4 857.5 466.0 846.2 487.8 839.0 500.5 835.4 505.9 831.7 512.3 826.1 519.6 822.0 525.5 814.0 535.4 804.5 545.0 799.3 549.8 788.0 557.5 778.8 562.2 770.7 565.2 766.7 566.1 759.0 567.2 744.1 567.2 738.2 566.2 734.3 565.2 723.6 560.9 717.9 557.6 711.5 553.0 707.3 549.2 701.6 542.9 696.5 536.0 692.3 529.2 686.2 516.3 683.7 509.8 680.0 497.6 677.9 488.7 674.9 468.8 674.0 457.7 673.5 446.0 673.6 397.0 673.9 380.1 674.6 374.0 674.8 363.0 674.7 324.0 673.9 318.8 673.7 312.0 672.6 303.0 670.7 292.0 668.1 282.4 664.8 274.7 661.7 269.7 656.8 264.6 653.6 262.9 649.8 261.8 644.0 261.6 638.0 262.4 633.0 264.4 627.8 267.3 622.4 271.9 617.0 277.5 614.9 280.4 611.5 286.0 608.6 292.1 606.8 298.3 605.6 306.0 605.7 311.9 607.4 320.1 607.5 323.0 606.5 327.0 604.8 330.3 603.4 331.9 600.6 334.1 595.8 336.3 593.0 336.8 590.0 336.9 580.0 336.6 574.0 334.5 569.5 332.1 566.6 329.9 562.7 325.8 558.5 320.0 556.8 316.7 554.7 310.8 552.8 302.8 552.6 287.0 553.8 279.2 554.9 274.3 557.8 265.3 562.9 254.3 567.8 246.3 574.7 237.2 583.0 228.5 596.0 218.4 604.3 212.8 616.3 206.9 629.3 201.9 635.5 200.1 644.3 197.9 654.0 196.6 675.0 196.6 682.8 197.8 691.7 199.9 701.8 203.7 705.7 205.8 712.4 210.1 718.1 214.4 726.5 223.1 733.4 232.1 741.9 248.1 745.0 257.4 748.0 268.4 751.8 288.9 752.9 297.7 753.8 308.0 754.5 321.0 754.7 336.0 754.7 367.0 754.3 389.0 753.8 398.0 753.4 426.0 753.8 465.9 755.8 483.8 757.3 491.0 758.3 494.0 760.4 499.1 761.9 501.6 763.0 502.5 764.3 503.0 766.6 503.0 770.0 501.5 773.6 498.1 777.4 493.9 784.4 483.9 800.3 452.8 812.0 423.6 814.2 418.7 833.3 364.8 846.7 321.0 850.9 306.3 857.7 280.2 862.0 265.4 868.5 245.9 873.9 232.4 877.0 226.5 884.3 214.8 888.4 209.9 895.4 202.9 903.5 197.0 909.3 193.8 917.6 190.1ZM1113.5 270.1 1119.0 269.8 1124.7 270.9 1128.3 272.2 1133.6 275.9 1136.6 278.9 1140.0 283.5 1142.9 289.5 1145.2 296.2 1146.1 300.3 1147.3 310.1 1147.3 322.9 1146.4 327.0 1146.2 332.9 1145.1 340.7 1142.0 353.6 1138.4 365.0 1135.9 371.4 1131.8 380.3 1128.3 386.8 1120.8 399.3 1114.6 407.1 1109.9 412.4 1104.9 417.4 1100.1 421.6 1088.0 429.5 1083.3 431.8 1076.1 434.7 1070.8 436.3 1065.9 437.4 1058.0 438.5 1051.0 438.7 1044.0 438.5 1035.2 437.3 1021.5 433.0 1018.8 431.7 1017.9 430.6 1017.6 429.0 1018.0 425.3 1022.0 409.3 1024.0 402.7 1026.9 391.3 1031.3 377.7 1037.3 361.7 1040.3 354.7 1044.0 346.5 1049.7 335.2 1053.2 328.7 1060.0 317.5 1068.2 305.7 1076.9 294.4 1088.5 283.0 1092.9 279.4 1098.2 275.7 1102.8 273.3 1107.1 271.6Z";
+  const SVG = '<svg viewBox="548 183 937 463" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="VPS"><defs><linearGradient id="vpsg" x1="550" y1="200" x2="1450" y2="580" gradientUnits="userSpaceOnUse"><stop offset="0" style="stop-color:var(--vps-a,#f6676a)"/><stop offset="1" style="stop-color:var(--vps-b,#ef6166)"/></linearGradient></defs><path fill="url(#vpsg)" fill-rule="evenodd" d="' + LOGO_D + '"/></svg>';
+  document.querySelectorAll("[data-vpslogo]").forEach((el, i) => { el.innerHTML = SVG.replace(/vpsg/g, "vpsg" + i); });
+  const sp = document.getElementById("vps-splash"), st = document.getElementById("vps-stage");
+  const html = document.documentElement;
+  // opened inside the GitHub Pages home page (?h=1): it has just played the splash while Google loaded the app
+  const cfg = window.VPS_BRANCH || window.VPS_OWNER;
+  if (cfg && cfg.home) html.classList.remove("vps-intro");
+  if (!html.classList.contains("vps-intro")) { sp.remove(); return; }
+  // the maps below take a moment: let the page (and the empty splash) paint first
+  requestAnimationFrame(() => setTimeout(start, 0));
+  function start() {
+
+
+  /* =====================================================================
+     Brush-script stroke order (as taught in brush calligraphy: letters are
+     built from basic strokes — hairline upstrokes, thick downstrokes — and
+     the pen lifts briefly between strokes):
+       1  v      press at the left ball, hairline up and over, thick
+                 downstroke, rounded underturn, hairline up to the top
+       2  v→p    the v's bow dips and loops into the p's entry hairline
+       3  p      sharp turn at the top, one thick downstroke to the tail,
+                 then back UP the stem (a thin line up its right side)
+       4  p bowl the head: hairline over, thick down the right, back in
+       5  link   a small, even line from the bowl to where the s begins
+       6  s      from its start: up into the top, over to the ball (which
+                 swells), a quick run back along the top, thick spine,
+                 round the bottom, into the curl
+     Points are x,y on the logo (PNG pixels). ext0/ext1 run the line on
+     into a round terminal so the ball swells in instead of popping in.
+     ===================================================================== */
+  const PEN = [
+    { name: "v: hook, over the top, down, round the bottom, up to the top", ext0: 26, ext1: 30, steady: 10, rpad: 3,
+      d: [583,323,581,314,580,306,580,298,581,290,582,283,585,276,588,269,592,262,596,257,601,251,607,246,614,242,621,238,629,235,637,232,646,230,655,230,664,231,672,234,681,238,688,244,695,250,700,257,704,265,707,273,710,281,711,289,712,297,713,305,714,313,714,321,714,329,715,337,715,345,715,353,715,361,714,369,714,377,714,385,714,393,713,401,713,409,713,417,713,425,713,433,713,441,714,449,714,457,714,465,715,473,716,481,718,490,720,497,722,505,726,513,730,520,736,526,743,530,751,532,759,531,766,530,774,529,782,526,789,521,795,516,800,509,805,503,809,496,813,489,817,482,821,475,825,468,828,461,831,453,835,446,838,439,841,431,844,424,847,416,850,409,853,402,856,394,859,387,862,379,865,372,868,364,871,357,874,349,877,342,879,334,882,327,886,319,889,312,891,304,894,297,896,289,898,282,901,274,904,267,907,260,911,253,914,246,918,240,922,233,927,228,932,224,935,222] },
+    { name: "dip back down the v, one smooth loop through the join, up into the top of the p (a hairline)", spline: true, rmax: 22,
+      d: [935,222,918,240,904,267,896,289,894,306,899,324,912,339,929,345,944,336,962,311,982,285,999,266,1010,257] },
+    { name: "p: straight down the tail (pressure builds as the brush turns down)", ext1: 30, steady: 25, rpad: 2, dx: -19, press: true, pressFrom: 22,
+      d: [1010,257,1012,262,1011,268,1011,275,1010,283,1010,291,1010,299,1009,307,1007,315,1004,322,1001,330,1000,338,999,346,998,354,997,362,996,369,994,377,991,385,989,393,987,400,986,408,984,416,982,424,980,432,978,439,976,447,973,455,971,463,969,470,967,478,965,486,963,494,960,501,958,509,955,517,953,524,950,532,948,539,945,547,942,554,939,562,936,569,933,577,930,584,927,591,924,597,922,602,920,606,918,612] },
+    { name: "p: back up the stem — a thin line runs up its right side, then flows into the head", rfix: 21, dx: -13,
+      d: [945,616,953,604,960,591,966,577,972,562,978,547,983,532,988,517,993,501,998,486,1002,470,1006,455,1011,439,1015,424,1019,408,1022,393,1027,377,1030,362,1032,346,1034,330,1037,322] },
+    { name: "p bowl: from the stem, hairline over the top, thick down the right side, round back into the stem",
+      d: [1040,318,1051,292,1055,288,1060,284,1065,280,1069,275,1074,271,1079,266,1085,260,1091,256,1098,251,1106,248,1114,245,1122,244,1130,244,1138,245,1146,247,1153,250,1161,253,1167,258,1173,264,1178,270,1182,277,1185,285,1187,293,1188,301,1189,309,1188,317,1188,325,1187,333,1187,340,1188,349,1189,357,1190,366,1187,374,1183,381,1177,387,1171,393,1165,399,1160,405,1155,411,1151,417,1146,423,1141,429,1135,434,1129,439,1123,444,1117,448,1111,452,1104,456,1097,459,1090,461,1083,463,1075,465,1068,465,1060,465,1053,465,1045,464,1038,462,1030,459,1023,458,1015,459,1010,461] },
+    { name: "connector: a small, even line from the bowl to where the s begins", rmax: 20, pace: 0.8,
+      d: [1151,415,1158,410,1164,407,1171,404,1178,400,1185,397,1192,393,1199,389,1206,385,1213,382,1220,378,1226,374,1233,369,1240,365,1246,360,1252,356,1259,351,1265,345,1270,340,1276,335,1283,330,1289,325] },
+    { name: "s, from its start: up into the top, over to the ball (the brush presses in as the s begins; the ball swells as it arrives)",
+      press: true, pressFrom: 20, pressLen: 90, ext1: 16,
+      d: [1289,325,1294,318,1300,305,1305,292,1309,280,1311,274,1314,269,1318,264,1322,259,1327,255,1331,250,1337,244,1342,239,1349,235,1356,231,1364,228,1371,226,1379,225,1387,224,1396,224,1404,225,1412,226,1420,228,1427,232,1434,236,1441,241,1446,247,1450,255,1452,263,1452,272,1450,280,1446,288,1440,296] },
+    { name: "s: quick run back along the top, thick spine, round the bottom, into the curl", ext1: 18,
+      d: [1440,296,1446,288,1450,280,1452,272,1452,263,1450,255,1446,247,1441,241,1434,236,1427,232,1420,228,1412,226,1404,225,1396,224,1387,224,1379,225,1371,226,1364,228,1356,231,1349,235,1342,239,1337,244,1331,250,1327,255,1322,259,1318,264,1314,269,1311,274,1309,280,1308,287,1308,294,1309,302,1311,309,1315,317,1319,323,1324,330,1329,336,1334,342,1340,348,1346,353,1352,359,1358,364,1363,369,1369,375,1375,380,1381,386,1386,392,1392,398,1397,404,1402,411,1406,418,1410,425,1412,433,1414,442,1415,450,1415,459,1414,467,1412,475,1410,483,1406,490,1402,497,1397,504,1392,510,1386,515,1380,520,1374,525,1367,529,1360,532,1353,535,1346,537,1339,539,1331,540,1323,541,1316,541,1308,541,1300,540,1293,538,1285,536,1278,534,1272,531,1266,528,1260,525,1255,521,1250,517,1245,513,1242,507,1239,501,1237,495,1236,488,1236,481,1237,474,1239,467,1241,461,1245,455,1249,449,1253,443,1258,437,1264,432,1271,428,1279,425,1287,421] },
+  ];
+
+  const TOTAL = 0.8;      // seconds for the whole word
+  const FEATHER = 5;      // softness of the pen's round leading edge, logo px
+  const MS = 1.0;         // arrival-map resolution, map px per logo px
+
+  const VIEW = { x: 500, y: 160, w: 1020, h: 520 };
+  const LOGO = new Path2D(LOGO_D);
+  const MW = Math.round(VIEW.w * MS), MH = Math.round(VIEW.h * MS);
+  const mk = (w, h) => { const c = document.createElement("canvas"); if (w) { c.width = w; c.height = h; } return c; };
+  const logoFill = g => { const cs = getComputedStyle(document.documentElement), a = cs.getPropertyValue("--vps-a").trim() || "#f6676a", b = cs.getPropertyValue("--vps-b").trim() || "#ef6166";
+    const gr = g.createLinearGradient(550, 200, 1450, 580); gr.addColorStop(0, a); gr.addColorStop(1, b); return gr; };
+  const gauss = (arr, r) => arr.map((_, i) => {
+    let s = 0, w = 0;
+    for (let j = -r; j <= r; j++) { const q = i + j; if (q < 0 || q >= arr.length) continue; const k = Math.exp(-2 * j * j / (r * r)); s += arr[q] * k; w += k; }
+    return s / w;
+  });
+  const smoothstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+
+  /* ---------- ink raster + distance to the ink's edge (the letter's half-width) ---------- */
+  const INK = new Uint8Array(MW * MH), EDGE = new Uint8Array(MW * MH);
+  {
+    const c = mk(MW, MH), g = c.getContext("2d", { willReadFrequently: true });
+    g.setTransform(MS, 0, 0, MS, -VIEW.x * MS, -VIEW.y * MS); g.fill(LOGO, "evenodd");
+    const d = g.getImageData(0, 0, MW, MH).data;
+    for (let i = 0; i < MW * MH; i++) { const a = d[i * 4 + 3]; INK[i] = a > 127 ? 1 : 0; EDGE[i] = a > 4 ? 1 : 0; }
+    // grow the reveal area 2 px past the outline so the logo's soft edge is fully covered
+    for (let pass = 0; pass < 2; pass++) {
+      const src = EDGE.slice();
+      for (let y = 1; y < MH - 1; y++) for (let x = 1; x < MW - 1; x++) { const i = y * MW + x;
+        if (!src[i] && (src[i - 1] || src[i + 1] || src[i - MW] || src[i + MW])) EDGE[i] = 1; }
+    }
+  }
+  const DT = (() => {            // chamfer distance to the nearest non-ink pixel, in logo px
+    const D = new Float32Array(MW * MH), A = 1, B = Math.SQRT2;
+    for (let i = 0; i < D.length; i++) D[i] = INK[i] ? 1e9 : 0;
+    for (let y = 1; y < MH - 1; y++) for (let x = 1; x < MW - 1; x++) { const i = y * MW + x; if (D[i]) D[i] = Math.min(D[i], D[i - 1] + A, D[i - MW] + A, D[i - MW - 1] + B, D[i - MW + 1] + B); }
+    for (let y = MH - 2; y > 0; y--) for (let x = MW - 2; x > 0; x--) { const i = y * MW + x; if (D[i]) D[i] = Math.min(D[i], D[i + 1] + A, D[i + MW] + A, D[i + MW + 1] + B, D[i + MW - 1] + B); }
+    for (let i = 0; i < D.length; i++) D[i] = D[i] >= 1e9 ? 0 : D[i] / MS;
+    return D;
+  })();
+  const dtAt = (x, y) => {       // largest half-width found within 2 px (tolerates a slightly off-centre line)
+    const cx = Math.round((x - VIEW.x) * MS), cy = Math.round((y - VIEW.y) * MS); let m = 0;
+    for (let j = -3; j <= 3; j++) for (let i = -3; i <= 3; i++) { const xx = cx + i, yy = cy + j; if (xx >= 0 && yy >= 0 && xx < MW && yy < MH) m = Math.max(m, DT[yy * MW + xx]); }
+    return m;
+  };
+
+  /* ---------- the pen line ---------- */
+  function catmull(P, step) {
+    const dense = [];
+    for (let i = 0; i < P.length - 1; i++) {
+      const p0 = P[Math.max(0, i - 1)], p1 = P[i], p2 = P[i + 1], p3 = P[Math.min(P.length - 1, i + 2)];
+      for (let t = 0; t < 1; t += 0.05) {
+        const t2 = t * t, t3 = t2 * t;
+        dense.push([0, 1].map(k => 0.5 * (2 * p1[k] + (-p0[k] + p2[k]) * t + (2 * p0[k] - 5 * p1[k] + 4 * p2[k] - p3[k]) * t2 + (-p0[k] + 3 * p1[k] - 3 * p2[k] + p3[k]) * t3)));
+      }
+    }
+    dense.push(P[P.length - 1].slice());
+    return resample(dense, step);
+  }
+  function resample(pts, step) {
+    const out = [pts[0].slice()]; let acc = 0;
+    for (let i = 1; i < pts.length; i++) {
+      let [ax, ay] = pts[i - 1]; const [bx, by] = pts[i]; let seg = Math.hypot(bx - ax, by - ay);
+      while (acc + seg >= step && seg > 0) { const f = (step - acc) / seg; ax += (bx - ax) * f; ay += (by - ay) * f; out.push([ax, ay]); seg = Math.hypot(bx - ax, by - ay); acc = 0; }
+      acc += seg;
+    }
+    out.push(pts[pts.length - 1].slice());
+    return out;
+  }
+  function sectionLine(sec) {
+    let P = []; for (let i = 0; i + 1 < sec.d.length; i += 2) P.push([sec.d[i] + (sec.dx || 0), sec.d[i + 1]]);
+    const along = (a, b, len) => { const dx = a[0] - b[0], dy = a[1] - b[1], l = Math.hypot(dx, dy) || 1; return [a[0] + dx / l * len, a[1] + dy / l * len]; };
+    if (sec.ext0) P.unshift(along(P[0], P[Math.min(3, P.length - 1)], sec.ext0));
+    if (sec.ext1) P.push(along(P[P.length - 1], P[Math.max(0, P.length - 4)], sec.ext1));
+    if (sec.spline) return catmull(P, 3);
+    const out = resample(P, 3);
+    const xs = gauss(out.map(p => p[0]), 3), ys = gauss(out.map(p => p[1]), 3);
+    xs[0] = out[0][0]; ys[0] = out[0][1]; xs[xs.length - 1] = out[out.length - 1][0]; ys[ys.length - 1] = out[out.length - 1][1];
+    return xs.map((x, i) => [x, ys[i]]);
+  }
+
+  // one line: S runs continuously from the first point to the last
+  const PTS = [];      // {x, y, S, r, k (speed factor from curvature)}
+  let S_END = 0;
+  PEN.forEach((sec, si) => {
+    const line = sectionLine(sec), base = PTS.length;
+    line.forEach(([x, y], i) => {
+      if (i) S_END += Math.hypot(x - line[i - 1][0], y - line[i - 1][1]);
+      PTS.push({ x, y, S: S_END, sec: si, r: dtAt(x, y) * 1.1 });
+    });
+    // brush radius: the letter's half-width, but never ballooning where letters fuse
+    const seg = PTS.slice(base), rr = seg.map(p => p.r);
+    const nz = rr.filter(v => v > 3).sort((a, b) => a - b), mid = nz.length ? nz[nz.length >> 1] : 20;
+    const filled = rr.map((v, i) => {
+      if (v > 3) return v;
+      let a = i; while (a >= 0 && rr[a] <= 3) a--; let b = i; while (b < rr.length && rr[b] <= 3) b++;
+      return a >= 0 ? rr[a] : b < rr.length ? rr[b] : mid;
+    });
+    // `steady`: a stroke of near-constant width (the p stem) takes a long rolling median, so
+    // where another stroke fuses into it the brush neither bulges into it nor leaves ledges
+    const win = sec.steady || 8;
+    const capped = filled.map((v, i) => {
+      const w = filled.slice(Math.max(0, i - win), i + win + 1).sort((a, b) => a - b);
+      const m = w[w.length >> 1];
+      return sec.steady ? m / 1.1 : Math.min(v, m * 1.25);   // steady: the stroke's true half-width
+    });
+    // `rmax`: a hairline stays a hairline (except its last `rmaxEnd` px, where a ball may swell)
+    const sEnd = seg[seg.length - 1].S;
+    const rr2 = gauss(capped, 3).map((v, i) => {
+      // the cap lifts gradually over 100 px, so the brush swells like pressure building
+      const cap = sec.rmax ? sec.rmax + (60 - sec.rmax) * smoothstep(sEnd - (sec.rmaxEnd || 0), sEnd - (sec.rmaxEnd || 0) + 100, seg[i].S) : 60;
+      return Math.min(cap, Math.max(5, v + (sec.rpad || 0)));
+    });
+    const rr3 = gauss(rr2, sec.rmax ? 8 : 3);                              // a hairline swells gradually, never as a blob
+    rr3.forEach((v, i) => { seg[i].r = sec.rfix || v; });   // `rfix`: a hairline of fixed width
+    // where a stroke starts on a ball terminal, the brush presses down and the ball swells
+    // (`pressFrom`: start no thinner than the hairline arriving into it, so the tips merge as one)
+    if (si === 0 || sec.press) { const s0 = seg[0].S; seg.forEach(p => {
+      p.r = Math.max(Math.min(p.r, sec.pressFrom || 0), p.r * (0.15 + 0.85 * smoothstep(s0, s0 + (sec.pressLen || 34), p.S))); }); }
+    // curvature → speed factor: slow through tight turns, quicker on straights
+    seg.forEach((p, i) => {
+      const a = seg[Math.max(0, i - 4)], b = seg[Math.min(seg.length - 1, i + 4)];
+      const h1 = Math.atan2(p.y - a.y, p.x - a.x), h2 = Math.atan2(b.y - p.y, b.x - p.x);
+      let da = Math.abs(Math.atan2(Math.sin(h2 - h1), Math.cos(h2 - h1)));
+      const len = Math.max(1, (b.S - a.S) / 2), R = da < 1e-4 ? 1e4 : len / da;
+      p.k = 0.6 + 0.65 * smoothstep(Math.log(25), Math.log(200), Math.log(R));
+    });
+  });
+
+  /* ---------- arrival map ----------
+     A pixel appears the FIRST moment the round brush (pen position, radius
+     = the letter's half-width) touches it. Earliest touch wins, so the ink
+     never waits for a later pass, and the leading edge is round like a pen. */
+  const ARR = new Float32Array(MW * MH).fill(Infinity);
+  {
+    const CELL = 30, GW = Math.ceil(VIEW.w / CELL), GH = Math.ceil(VIEW.h / CELL), grid = Array.from({ length: GW * GH }, () => []);
+    const IN_REG = new Uint8Array(MW * MH);   // pixels in a hand-assigned corner region
+    for (let i = 1; i < PTS.length; i++) {
+      const a = PTS[i - 1], b = PTS[i]; if (a.sec !== b.sec) continue;
+      const k = 1;   // tip shape: 1 = round brush tip
+      const sg = { ax: a.x, ay: a.y, dx: b.x - a.x, dy: b.y - a.y, S: a.S, len: b.S - a.S, r0: a.r, r1: b.r, sec: a.sec, k };
+      const cx = Math.floor(((a.x + b.x) / 2 - VIEW.x) / CELL), cy = Math.floor(((a.y + b.y) / 2 - VIEW.y) / CELL);
+      for (let yy = cy - 2; yy <= cy + 2; yy++) for (let xx = cx - 2; xx <= cx + 2; xx++)
+        if (xx >= 0 && yy >= 0 && xx < GW && yy < GH) grid[yy * GW + xx].push(sg);
+    }
+    /* The corners where the p's bowl leaves and rejoins the stem belong to the bowl:
+       the stem is laid as a clean straight band, and the bowl fills its own corners
+       when it gets there (as a real brush would). `from` = first stroke allowed there. */
+    const REGIONS = [
+      { poly: [[1037, 297], [1041, 287], [1042, 262], [1100, 225], [1100, 340], [1060, 362], [1041, 357]], from: 4 },   // bowl leaving the stem (top)
+      { poly: [[1020, 427], [1080, 427], [1080, 484], [1010, 484], [1008, 472]], from: 4 },  // bowl closing on the stem (bottom)
+      { poly: [[1226, 349], [1262, 318], [1285, 330], [1286, 352], [1250, 385], [1228, 402], [1216, 412],
+               [1217, 396], [1222, 375]], from: 5 },                                         // the exit hairline beyond the bowl's own outline
+      { poly: [[1268, 302], [1262, 250], [1285, 220], [1322, 208], [1336, 236], [1322, 250], [1312, 268], [1306, 286], [1302, 304], [1298, 336]], from: 6 },  // the s's outer top-left: fills as its own stroke passes
+    ];
+    const inPoly = (P, x, y) => { let c = false; for (let a = 0, b = P.length - 1; a < P.length; b = a++) {
+      if ((P[a][1] > y) !== (P[b][1] > y) && x < (P[b][0] - P[a][0]) * (y - P[a][1]) / (P[b][1] - P[a][1]) + P[a][0]) c = !c; } return c; };
+    REGIONS.forEach(R => { const xs = R.poly.map(p => p[0]), ys = R.poly.map(p => p[1]);
+      R.x0 = Math.min(...xs); R.x1 = Math.max(...xs); R.y0 = Math.min(...ys); R.y1 = Math.max(...ys); });
+    for (let py = 0; py < MH; py++) for (let px = 0; px < MW; px++) {
+      const i = py * MW + px; if (!EDGE[i]) continue;
+      const x = VIEW.x + (px + 0.5) / MS, y = VIEW.y + (py + 0.5) / MS;
+      const cell = grid[Math.floor((y - VIEW.y) / CELL) * GW + Math.floor((x - VIEW.x) / CELL)];
+      const reg = REGIONS.find(R => x >= R.x0 && x <= R.x1 && y >= R.y0 && y <= R.y1 && inPoly(R.poly, x, y));
+      if (reg) IN_REG[i] = 1;
+      let best = Infinity;
+      if (reg) {                 // only the bowl (and later strokes) may lay ink here
+        for (const sg of cell) {
+          if (sg.sec < reg.from) continue;
+          const l2 = sg.dx * sg.dx + sg.dy * sg.dy || 1;
+          const tRaw = ((x - sg.ax) * sg.dx + (y - sg.ay) * sg.dy) / l2;
+          const reach = sg.k * Math.max(sg.r0, sg.r1) / (sg.len || 1) + 0.6;
+          const t = Math.max(0, Math.min(1, tRaw));
+          const d = Math.hypot(x - sg.ax - sg.dx * t, y - sg.ay - sg.dy * t), r = sg.r0 + (sg.r1 - sg.r0) * t;
+          // same brush first touch as everywhere else; beyond the brush, it waits for the nearest pass
+          const touch = d <= r && tRaw >= -reach && tRaw <= 1 + reach;
+          const v = touch ? sg.S + Math.max(0, t - sg.k * Math.sqrt(r * r - d * d) / (sg.len || 1)) * sg.len
+                          : sg.S + t * sg.len + 1.2 * Math.max(0, d - r);
+          if (v < best) best = v;
+        }
+        ARR[i] = best; continue;
+      }
+      for (const sg of cell) {
+        if (sg.S >= best) break;   // cells hold segments in path order: nothing later can arrive sooner
+        const l2 = sg.dx * sg.dx + sg.dy * sg.dy || 1;
+        const tRaw = ((x - sg.ax) * sg.dx + (y - sg.ay) * sg.dy) / l2;
+        const reach = sg.k * Math.max(sg.r0, sg.r1) / (sg.len || 1) + 0.6;   // a square tip lays ink only across its own width
+        if (tRaw < -reach || tRaw > 1 + reach) continue;
+        const t = Math.max(0, Math.min(1, tRaw));
+        const ex = x - sg.ax - sg.dx * t, ey = y - sg.ay - sg.dy * t, d2 = ex * ex + ey * ey;
+        const r = sg.r0 + (sg.r1 - sg.r0) * t;
+        if (d2 > r * r) continue;
+        const te = Math.max(0, t - sg.k * Math.sqrt(r * r - d2) / (sg.len || 1));   // first touch along this segment
+        const v = sg.S + te * sg.len;
+        if (v < best) best = v;
+      }
+      ARR[i] = best;
+    }
+    // only the bits of ink the brush never quite reached: flood in from their neighbours
+    // (only those pixels change, so walk just their list, in raster order and back)
+    const open = [];
+    for (let y = 1; y < MH - 1; y++) for (let x = 1; x < MW - 1; x++) { const i = y * MW + x; if (EDGE[i] && ARR[i] === Infinity) open.push(i); }
+    for (let pass = 0; pass < 4; pass++) {
+      for (let k = 0; k < open.length; k++) { const i = open[k];
+        ARR[i] = Math.min(ARR[i], ARR[i - 1] + 1.2 / MS, ARR[i - MW] + 1.2 / MS, ARR[i - MW - 1] + 1.7 / MS, ARR[i - MW + 1] + 1.7 / MS); }
+      for (let k = open.length - 1; k >= 0; k--) { const i = open[k];
+        ARR[i] = Math.min(ARR[i], ARR[i + 1] + 1.2 / MS, ARR[i + MW] + 1.2 / MS, ARR[i + MW + 1] + 1.7 / MS, ARR[i + MW - 1] + 1.7 / MS); }
+    }
+    // smooth edges: where an earlier and a later stroke meet, take the median of the
+    // neighbourhood so the boundary is a clean curve, never a row of jagged teeth
+    const M = 3, buf = new Float32Array((2 * M + 1) * (2 * M + 1)), REG_ARR = ARR.slice();
+    for (let pass = 0; pass < 3; pass++) {
+      const src = ARR.slice();
+      for (let y = M; y < MH - M; y++) for (let x = M; x < MW - M; x++) {
+        const i = y * MW + x; if (src[i] === Infinity) continue;
+        let lo = Infinity, hi = -Infinity;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const v = src[i + dy * MW + dx]; if (v !== Infinity) { if (v < lo) lo = v; if (v > hi) hi = v; } }
+        if (hi - lo < 30) continue;                     // not on a boundary between strokes
+        let n = 0;
+        for (let dy = -M; dy <= M; dy++) for (let dx = -M; dx <= M; dx++) {
+          const v = src[i + dy * MW + dx]; if (v === Infinity) continue;
+          let k = n++; while (k > 0 && buf[k - 1] > v) { buf[k] = buf[k - 1]; k--; } buf[k] = v;
+        }
+        if (n >= 12) ARR[i] = buf[n >> 1];
+      }
+    }
+    // smoothing may never make a corner region's ink appear before its own stroke gets there
+    for (let i = 0; i < ARR.length; i++) if (IN_REG[i] && ARR[i] < REG_ARR[i]) ARR[i] = REG_ARR[i];
+  }
+
+  /* ---------- one clock ----------
+     The pen is paced by the INK it lays (area per unit of path), so it never
+     stalls over ink already down and never bursts through a wide stroke;
+     curvature then slows it into turns. One GSAP tween drives it all. */
+  const NB = Math.ceil(S_END) + 2;
+  const order = (() => {         // ink pixels sorted by arrival, bucketed per logo px
+    const count = new Uint32Array(NB + 1);
+    for (let i = 0; i < ARR.length; i++) if (ARR[i] !== Infinity) count[Math.min(NB - 1, Math.max(0, Math.floor(ARR[i]))) + 1]++;
+    for (let b = 1; b <= NB; b++) count[b] += count[b - 1];
+    const start = count.slice(), idx = new Uint32Array(count[NB]), fillp = count.slice();
+    for (let i = 0; i < ARR.length; i++) if (ARR[i] !== Infinity) idx[fillp[Math.min(NB - 1, Math.max(0, Math.floor(ARR[i])))]++] = i;
+    return { start, idx };
+  })();
+  const CLOCK = (() => {
+    let dens = new Float64Array(NB);
+    for (let b = 0; b < NB; b++) dens[b] = order.start[b + 1] - order.start[b];
+    const secAt = new Int16Array(NB); { let p = 0; for (let b = 0; b < NB; b++) { while (p < PTS.length - 1 && PTS[p + 1].S <= b) p++; secAt[b] = PTS[p].sec; } }
+    for (let pass = 0; pass < 3; pass++) {            // smooth the area density, within each stroke only
+      const src = dens.slice(), R = 6;
+      for (let b = 0; b < NB; b++) { let s = 0, n = 0; for (let j = -R; j <= R; j++) { const q = b + j; if (q >= 0 && q < NB && secAt[q] === secAt[b]) { s += src[q]; n++; } } dens[b] = s / n; }
+    }
+    const kAt = new Float64Array(NB); let p = 0;
+    for (let b = 0; b < NB; b++) { while (p < PTS.length - 1 && PTS[p + 1].S <= b) p++; kAt[b] = PTS[p].k || 1; }
+    const raw = Array.from(dens, (d, b) => d / kAt[b]);
+    // `pace`: a stroke that lays little new ink (the p's run back up its stem) still takes visible time
+    const paceAt = new Float64Array(NB).fill(1); let q = 0;
+    for (let b = 0; b < NB; b++) { while (q < PTS.length - 1 && PTS[q + 1].S <= b) q++; paceAt[b] = PEN[PTS[q].sec].pace || 1; }
+    const m = raw.reduce((a, b) => a + b, 0) / NB;
+    // running back over ink already laid costs almost no time (no slow frames)
+    // (pace = time per px of travel, as a share of the word's average)
+    const cost = raw.map((c, b) => paceAt[b] !== 1 ? m * paceAt[b] : Math.min(m / 0.15, Math.max(0.02 * m, c)));
+    const C = new Float64Array(NB + 1);
+    for (let b = 0; b < NB; b++) C[b + 1] = C[b] + cost[b];
+    for (let b = 0; b <= NB; b++) C[b] /= C[NB];
+    return C;
+  })();
+  const sOf = q => {             // pen position (path length) when this share of the work is done
+    if (q <= 0) return 0; if (q >= 1) return NB;
+    let lo = 0, hi = NB;
+    while (hi - lo > 1) { const mid = (lo + hi) >> 1; (CLOCK[mid] <= q ? lo = mid : hi = mid); }
+    return lo + (q - CLOCK[lo]) / ((CLOCK[hi] - CLOCK[lo]) || 1);
+  };
+  // the hand: a quick lift-off (~0.08 s), steady writing, a soft landing in the curl
+  const handEase = (() => {
+    const N = 400, v = [], u = [0];
+    for (let i = 0; i < N; i++) { const t = (i + 0.5) / N; v.push(smoothstep(0, 0.055, t) * (1 - 0.8 * smoothstep(0.78, 1, t))); }
+    v.forEach(x => u.push(u[u.length - 1] + x));
+    return t => { if (t <= 0) return 0; if (t >= 1) return 1; const x = t * N, i = Math.floor(x); return (u[i] + (u[i + 1] - u[i]) * (x - i)) / u[N]; };
+  })();
+
+  const qAt = w => handEase(Math.min(1, Math.max(0, w / TOTAL)));   // wall-clock seconds → share of the writing done
+
+  /* ---------------- drawing ---------------- */
+  const cv = document.getElementById("vps-cv"), ctx = cv.getContext("2d");
+  const mask = mk(MW, MH), mctx = mask.getContext("2d"), mimg = mctx.createImageData(MW, MH);
+  const pen = { w: 0 };
+  let scale = 1, lastS = -1, fill = null;
+
+  function size() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.max(1, Math.round(cv.clientWidth * dpr)), h = Math.max(1, Math.round(cv.clientHeight * dpr));
+    cv.width = w; cv.height = h;
+    scale = w / VIEW.w;
+  }
+  const bucket = s => Math.min(NB, Math.max(0, Math.floor(s)));
+
+  function resetMaps() {
+    mimg.data.fill(0);
+    mctx.putImageData(mimg, 0, 0);
+    lastS = -1;
+  }
+  // update only the pixels the pen has just reached
+  function advance(S) {
+    if (S < lastS) resetMaps();
+    const m = mimg.data, { start, idx } = order;
+    let x0 = MW, y0 = MH, x1 = -1, y1 = -1;
+    const from = start[bucket(Math.min(lastS, S) - 2)], to = start[bucket(S + FEATHER + 1)];
+    for (let k = from; k < to; k++) {
+      const i = idx[k], a = ARR[i];
+      let v = (S - a) / FEATHER + 1; v = v <= 0 ? 0 : v >= 1 ? 1 : v * v * (3 - 2 * v);
+      m[i * 4 + 3] = v * 255;
+      const x = i % MW, y = (i / MW) | 0;
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+    }
+    if (x1 >= x0) mctx.putImageData(mimg, 0, 0, x0, y0, x1 - x0 + 1, y1 - y0 + 1);
+    lastS = S;
+  }
+
+  function render() {
+    advance(sOf(qAt(pen.w)));
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height);
+    ctx.setTransform(scale, 0, 0, scale, -VIEW.x * scale, -VIEW.y * scale);
+    ctx.fillStyle = fill || (fill = logoFill(ctx)); ctx.fill(LOGO, "evenodd");
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
+    ctx.globalCompositeOperation = "destination-in"; ctx.drawImage(mask, 0, 0, cv.width, cv.height);
+    ctx.globalCompositeOperation = "source-over";
+  }
+  function showFinal() {
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height);
+    ctx.setTransform(scale, 0, 0, scale, -VIEW.x * scale, -VIEW.y * scale);
+    ctx.fillStyle = fill || (fill = logoFill(ctx)); ctx.fill(LOGO, "evenodd");
+  }
+
+
+  try { localStorage.setItem("vps-splash-day", window.VPS_SPLASH_DAY || ""); } catch (e) {}
+  size();
+  let t0 = null, done = false;
+  const step = now => {
+    if (t0 === null) t0 = now + 60;
+    pen.w = Math.max(0, Math.min(TOTAL, (now - t0) / 1000));
+    render();
+    if (pen.w < TOTAL && !done) requestAnimationFrame(step); else { showFinal(); setTimeout(minimize, 150); }
+  };
+  requestAnimationFrame(step);
+  sp.addEventListener("click", () => { if (!done) { t0 = -1e9; } });
+  function target() {
+    const pin = [...document.querySelectorAll('[data-vpslogo-target="pin"]')].find(el => !el.closest("[hidden]"));
+    if (pin) return pin;
+    return [...document.querySelectorAll("[data-vpslogo-target]")].find(el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).display !== "none"; });
+  }
+  function finish() { html.classList.remove("vps-intro"); sp.style.opacity = "0"; setTimeout(() => sp.remove(), 320); }
+  function minimize() {
+    if (done) return; done = true;
+    // the home page keeps the finished logo up until the app inside it is ready
+    if (typeof window.VPS_SPLASH_HOLD === "function") { window.VPS_SPLASH_HOLD(finish); return; }
+    const t = target();
+    if (!t) { finish(); return; }
+    const sr = st.getBoundingClientRect(), tr = t.getBoundingClientRect();
+    const inkL = sr.left + (548 - VIEW.x) / VIEW.w * sr.width, inkT = sr.top + (183 - VIEW.y) / VIEW.h * sr.height;
+    const inkW = 937 / VIEW.w * sr.width, inkH = 463 / VIEW.h * sr.height;
+    const s = Math.min(tr.width / inkW, tr.height / inkH);
+    const gx = tr.left + (tr.width - inkW * s) / 2, gy = tr.top + (tr.height - inkH * s) / 2;
+    const tx = gx - sr.left - (inkL - sr.left) * s, ty = gy - sr.top - (inkT - sr.top) * s;
+    st.style.transformOrigin = "0 0";
+    st.style.transition = "transform .4s cubic-bezier(.65,0,.35,1)";
+    sp.classList.add("going");
+    requestAnimationFrame(() => { st.style.transform = "translate(" + tx + "px," + ty + "px) scale(" + s + ")"; });
+    setTimeout(() => { html.classList.remove("vps-intro"); setTimeout(() => sp.remove(), 60); }, 420);
+  }
+  }
+})();
+</script>
+
 </body>
 </html>
