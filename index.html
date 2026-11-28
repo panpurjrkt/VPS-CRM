@@ -48,6 +48,30 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font-family
 @keyframes pulse{0%,80%,100%{opacity:.25}40%{opacity:1}}
 @keyframes breathe{50%{transform:scale(.94);opacity:.85}}
 @media (prefers-reduced-motion:reduce){#wait img{animation:none}#slow .d i{animation:none;opacity:.6}}
+/* Scan lock (fingerprint / Face ID / Windows Hello): above the logo splash and the caption. #lock covers the app; #bioset asks before turning it on. */
+#lock,#bioset{position:fixed;inset:0;z-index:600;display:grid;place-items:center;padding:24px;transition:opacity .25s ease}
+#lock{background:var(--bg)}
+#bioset{background:rgba(10,22,41,.45)}
+#lock[hidden],#bioset[hidden]{display:none}
+#lock.fade{opacity:0}
+#lock .in,#bioset .in{display:grid;justify-items:center;gap:14px;text-align:center;max-width:360px;width:100%}
+#bioset .in{background:var(--panel);border-radius:24px;padding:28px 24px 22px;box-shadow:0 24px 60px rgba(10,22,41,.25)}
+#lock img{width:72px;height:72px;border-radius:18px}
+#lock h1,#bioset h2{margin:0;font-size:21px;line-height:1.35}
+#lock p,#bioset p{margin:0;color:var(--muted);font-size:15px;line-height:1.55}
+#lock .scan{display:grid;place-items:center;width:96px;height:96px;border-radius:50%;border:0;background:#2F6BFF;color:#fff;cursor:pointer;margin:6px 0 2px;box-shadow:0 10px 26px rgba(47,107,255,.35)}
+#lock .scan svg{width:52px;height:52px}
+#lock .scan:disabled{opacity:.55;cursor:default}
+#lock .scan:focus-visible,#lock .pin:focus-visible,#bioset button:focus-visible{outline:3px solid #2F6BFF;outline-offset:3px}
+#lock .msg{min-height:22px;font-size:14px;font-weight:600;color:var(--ink)}
+#lock .pin{font:inherit;font-size:15px;border:0;background:none;color:#2F6BFF;text-decoration:underline;padding:10px;min-height:44px;cursor:pointer}
+#bioset .row{display:flex;gap:10px;justify-content:center;width:100%;margin-top:6px}
+#bioset button{font:inherit;font-weight:600;border-radius:12px;padding:10px 18px;min-height:44px;cursor:pointer;flex:1}
+#bioset .no{background:none;border:1px solid rgba(91,100,118,.45);color:var(--ink)}
+#bioset .yes{background:#2F6BFF;border:0;color:#fff}
+#bioset .yes:disabled{opacity:.6;cursor:default}
+#bioset .msg{min-height:20px;font-size:14px;font-weight:600;color:#d64545}
+@media (prefers-color-scheme:dark){#lock .pin{color:#8DB0FF}#bioset .msg{color:#ff8a8a}}
 </style>
 </head>
 <body>
@@ -81,6 +105,20 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font-family
 <div id="wait"><div class="in"><img src="apple-touch-icon.png" alt="VPS"><p id="msg" hidden role="status"></p><button id="retry" hidden>ลองใหม่</button></div></div>
 <div id="slow" hidden role="status" aria-live="polite"><span id="slowt"></span><span class="d" aria-hidden="true"><i></i><i></i><i></i></span></div>
 <div id="bar"></div>
+<div id="lock" hidden role="dialog" aria-modal="true" aria-labelledby="lockt"><div class="in">
+  <img src="apple-touch-icon.png" alt="">
+  <h1 id="lockt">VPS Leads ล็อกอยู่</h1>
+  <p id="locks"></p>
+  <button class="scan" id="lockgo" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18.9 7a8 8 0 0 1 1.1 5v1a6 6 0 0 0 .8 3"/><path d="M8 11a4 4 0 0 1 8 0v1a10 10 0 0 0 2 6"/><path d="M12 11v2a14 14 0 0 0 2.5 8"/><path d="M8 15a18 18 0 0 0 1.8 6"/><path d="M4.9 19a22 22 0 0 1-.9-7v-1a8 8 0 0 1 12-6.95"/></svg></button>
+  <div class="msg" id="lockm" role="status" aria-live="polite"></div>
+  <button class="pin" id="lockpin" type="button">ใช้ PIN แทน</button>
+</div></div>
+<div id="bioset" hidden role="dialog" aria-modal="true" aria-labelledby="biot"><div class="in">
+  <h2 id="biot"></h2>
+  <p id="bios"></p>
+  <div class="msg" id="biom" role="alert"></div>
+  <div class="row"><button class="no" id="biono" type="button">ยกเลิก</button><button class="yes" id="bioyes" type="button">เปิดใช้</button></div>
+</div></div>
 <script>
 (function () {
   var APP = 'https://script.google.com/macros/s/AKfycbznCNKHNPB5TUXKN0XNHFQjBheMTM7NHYG7tg5mLV9DxBat4x1nMG3FriTSOUfNdy4K/exec';
@@ -127,11 +165,146 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font-family
     return /^https:\/\/[\w-]+(\.[\w-]+)*\.googleusercontent\.com$/.test(origin) || origin === 'https://script.google.com' ||
       (LOCAL.test(APP) && origin === APP.replace(/\/$/, ''));
   }
-  var frame = null, ready = false, slow_ = null, afterLoad = null;
+  var frame = null, ready = false, slow_ = null, afterLoad = null, appWin = null, appOrigin = '';
+
+  // ---- Scan lock: fingerprint / Face ID / Windows Hello, turned on or off per link in the app's settings, kept only on this device ----
+  // It lives here, in the top page, because browsers allow a scan only there (Google shows the app in frames inside frames).
+  // Kept here: the id of a sign-in key (passkey) the device made for this site. Fingerprints and faces never leave the device.
+  // It is a screen lock in front of the app: the branch / personal PIN sign-in behind it stays exactly as it was.
+  var BIOKEY = 'vps-bio', AWAY = 5 * 60000; // locks again when the app comes back after being away this long
+  var who = (function () { var p = new URLSearchParams(qs); return p.has('o') ? 'o' : p.has('p') ? 'p:' + p.get('p') : p.has('b') ? 'b:' + String(p.get('b')).toUpperCase() : ''; })();
+  var plat = (function () { var u = navigator.userAgent || '', mac = /Macintosh/.test(u);
+    if (/iPhone|iPad|iPod/.test(u) || (mac && navigator.maxTouchPoints > 1)) return 'Face ID / Touch ID';
+    if (mac) return 'Touch ID'; if (/Windows/.test(u)) return 'Windows Hello'; return 'สแกนนิ้ว / ใบหน้า'; })();
+  function bioAll() { try { return JSON.parse(localStorage.getItem(BIOKEY) || '{}') || {}; } catch (e) { return {}; } }
+  function bioGet() { var r = who && bioAll()[who]; return r && r.id ? r : null; }
+  function bioPut(rec) { var a = bioAll(); if (rec) a[who] = rec; else delete a[who]; try { localStorage.setItem(BIOKEY, JSON.stringify(a)); return true; } catch (e) { return false; } }
+  var bioCan = null;
+  function canBio() {
+    if (bioCan !== null) return Promise.resolve(bioCan);
+    if (!who || !window.isSecureContext || !window.PublicKeyCredential || !PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable) return Promise.resolve(bioCan = false);
+    return PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable().then(function (v) { return (bioCan = !!v); }, function () { return (bioCan = false); });
+  }
+  function b64u(buf) { var s = '', b = new Uint8Array(buf); for (var i = 0; i < b.length; i++) s += String.fromCharCode(b[i]); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
+  function unb64u(s) { s = s.replace(/-/g, '+').replace(/_/g, '/'); var r = atob(s + '==='.slice((s.length + 3) % 4)), b = new Uint8Array(r.length); for (var i = 0; i < r.length; i++) b[i] = r.charCodeAt(i); return b; }
+  function rnd(n) { var b = new Uint8Array(n); crypto.getRandomValues(b); return b; }
+  // the answer must belong to this request on this site, and for an unlock the device must say the person was verified (scan / device PIN), not just present
+  function checked(cred, challenge, type) {
+    try {
+      var cd = JSON.parse(new TextDecoder().decode(cred.response.clientDataJSON));
+      if (cd.type !== type || cd.challenge !== b64u(challenge) || cd.origin !== location.origin) return false;
+      if (type !== 'webauthn.get') return true;
+      var ad = new Uint8Array(cred.response.authenticatorData);
+      return ad.length > 32 && (ad[32] & 4) === 4;
+    } catch (e) { return false; }
+  }
+  var lockEl = document.getElementById('lock'), lockGo = document.getElementById('lockgo'), lockM = document.getElementById('lockm'), lockPin = document.getElementById('lockpin');
+  var bioEl = document.getElementById('bioset'), bioYes = document.getElementById('bioyes'), bioNo = document.getElementById('biono'), bioM = document.getElementById('biom');
+  document.getElementById('locks').textContent = 'ใช้ ' + plat + ' เพื่อเปิดแอป';
+  lockGo.setAttribute('aria-label', 'สแกน ' + plat + ' เพื่อเปิดแอป');
+  document.getElementById('biot').textContent = 'ล็อกแอปด้วย ' + plat + '?';
+  document.getElementById('bios').textContent = 'ทุกครั้งที่เปิดแอป หรือกลับมาหลังออกไปเกิน 5 นาที ต้องสแกนก่อน · ใช้เฉพาะเครื่องนี้ · ลายนิ้วมือและใบหน้าไม่ถูกส่งไปไหน';
+  var locked = false, scanning = false, hiddenAt = 0, pinWait = null, bioName = '';
+  function hideApp(on) { if (!frame) return; frame.inert = on; if (on) frame.setAttribute('aria-hidden', 'true'); else frame.removeAttribute('aria-hidden'); }
+  function toApp() { if (!locked && bioEl.hidden) { hideApp(false); if (frame && frame.focus) frame.focus(); } }
+  function lock(auto) {
+    if (!bioGet()) return false;
+    locked = true; clearTimeout(pinWait); lockM.textContent = ''; lockEl.classList.remove('fade'); lockEl.hidden = false; hideApp(true);
+    lockGo.focus();
+    if (auto) scan(true);
+    return true;
+  }
+  function unlock() {
+    stopScan();
+    locked = false; lockEl.classList.add('fade');
+    setTimeout(function () { if (!locked) lockEl.hidden = true; }, 260);
+    toApp();
+  }
+  // a scan still waiting when the lock lifts another way (ใช้ PIN แทน) is called off, and its late answer ignored
+  var scanId = 0, scanStop = null;
+  function stopScan() { scanId++; scanning = false; lockGo.disabled = false; if (scanStop) { try { scanStop.abort(); } catch (x) {} scanStop = null; } }
+  function scan(quiet) {
+    var rec = bioGet();
+    if (!rec) { unlock(); return; } // turned off meanwhile (another tab)
+    if (scanning) return;
+    scanning = true; lockGo.disabled = true; lockM.textContent = quiet ? '' : 'กำลังสแกน…';
+    var ch = rnd(32), id = ++scanId, opt = { publicKey: { challenge: ch, allowCredentials: [{ type: 'public-key', id: unb64u(rec.id), transports: ['internal'] }], userVerification: 'required', timeout: 60000 } };
+    if (typeof AbortController === 'function') { scanStop = new AbortController(); opt.signal = scanStop.signal; }
+    navigator.credentials.get(opt)
+      .then(function (c) {
+        if (id !== scanId) return;
+        scanning = false; lockGo.disabled = false; scanStop = null;
+        if (c && checked(c, ch, 'webauthn.get')) { lockM.textContent = ''; unlock(); } else lockM.textContent = 'สแกนไม่ผ่าน · แตะปุ่มเพื่อลองใหม่';
+      }, function (e) {
+        if (id !== scanId) return;
+        scanning = false; lockGo.disabled = false; scanStop = null;
+        // the first, automatic try may be refused just because nobody has tapped yet (Safari): only ask for a tap then
+        lockM.textContent = quiet ? 'แตะปุ่มเพื่อสแกน' : e && e.name === 'NotAllowedError' ? 'ยังไม่ได้สแกน · แตะปุ่มเพื่อลองใหม่' : 'สแกนไม่ได้ · แตะปุ่มเพื่อลองใหม่ หรือใช้ PIN แทน';
+      });
+  }
+  lockGo.addEventListener('click', function () { scan(false); });
+  // "ใช้ PIN แทน": the app signs this device out (unsent work stays) and shows its PIN screen; only once it says so does the lock lift
+  lockPin.addEventListener('click', function () {
+    if (!appWin) { lockM.textContent = 'แอปยังเปิดไม่เสร็จ · รอสักครู่'; return; }
+    lockM.textContent = 'กำลังเปิดหน้าใส่ PIN…';
+    clearTimeout(pinWait);
+    pinWait = setTimeout(function () { if (locked) lockM.textContent = 'เปิดหน้าใส่ PIN ไม่ได้ · ปิดแล้วเปิดแอปใหม่'; }, 5000);
+    try { appWin.postMessage({ vps: 'pin' }, appOrigin); } catch (x) {}
+  });
+  function sendBio(done) {
+    if (!appWin) return;
+    canBio().then(function (can) { try { appWin.postMessage({ vps: 'bio', can: can, on: !!bioGet(), label: plat, done: done || '' }, appOrigin); } catch (x) {} });
+  }
+  // turning it on is asked here, in the top page: the scan to make the key needs a tap on this page
+  function askOn(name) { bioName = name; bioM.textContent = ''; bioYes.disabled = false; bioEl.hidden = false; hideApp(true); bioYes.focus(); }
+  function closeAsk() { bioEl.hidden = true; toApp(); sendBio(); }
+  bioNo.addEventListener('click', closeAsk);
+  bioEl.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !bioYes.disabled) closeAsk(); });
+  bioYes.addEventListener('click', function () {
+    bioYes.disabled = true; bioM.textContent = '';
+    var ch = rnd(32), label = bioName || ('VPS Leads · ' + (who === 'o' ? 'เจ้าของร้าน' : who.slice(2)));
+    navigator.credentials.create({ publicKey: {
+      rp: { name: 'VPS Leads' }, user: { id: rnd(16), name: label, displayName: label }, challenge: ch,
+      pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+      authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'discouraged', requireResidentKey: false },
+      attestation: 'none', timeout: 60000 } })
+      .then(function (c) {
+        if (!c || !checked(c, ch, 'webauthn.create')) throw new Error('bad answer');
+        if (!bioPut({ id: b64u(c.rawId), at: Date.now() })) { bioYes.disabled = false; bioM.textContent = 'เบราว์เซอร์นี้เก็บข้อมูลไม่ได้ · ใช้ Chrome หรือ Safari ปกติ (ไม่ใช่โหมดส่วนตัว)'; return; }
+        bioEl.hidden = true; toApp(); sendBio('on');
+      })
+      .catch(function (e) {
+        bioYes.disabled = false;
+        bioM.textContent = e && e.name === 'NotAllowedError' ? 'ยังไม่ได้สแกน · กด เปิดใช้ อีกครั้ง' : 'เปิดใช้ไม่ได้ · ลองใหม่อีกครั้ง';
+      });
+  });
+  function turnOff() {
+    var rec = bioGet(); bioPut(null);
+    // newer browsers: also tell the device's password manager the key is no longer used, so it does not pile up there
+    try { if (rec && PublicKeyCredential.signalUnknownCredential) PublicKeyCredential.signalUnknownCredential({ rpId: location.hostname, credentialId: rec.id }).catch(function () {}); } catch (x) {}
+    sendBio('off');
+  }
+  // after the app has opened, only the frame that said "ready" is listened to
+  function afterReady(e) {
+    if (!appWin || e.source !== appWin) return;
+    var d = e.data;
+    if (d.vps === 'bio-set') {
+      if (locked || !bioEl.hidden) return;
+      canBio().then(function (can) { if (!can) sendBio(); else if (d.on) askOn(typeof d.name === 'string' ? d.name.slice(0, 60) : ''); else turnOff(); });
+    } else if (d.vps === 'bio-ask') sendBio();
+    else if (d.vps === 'pin-ok') { clearTimeout(pinWait); if (locked) unlock(); }
+  }
+  addEventListener('visibilitychange', function () { // fired at the document; it bubbles up to the window
+    if (document.hidden) { if (!hiddenAt) hiddenAt = Date.now(); return; }
+    var away = hiddenAt ? Date.now() - hiddenAt : 0; hiddenAt = 0;
+    if (ready && appWin && !locked && away >= AWAY) lock(true);
+  });
   function failed() { say(new URLSearchParams(qs).has('o') ? 'เปิดแอปไม่ได้ · เช็กอินเทอร์เน็ตแล้วกด ลองใหม่' : 'เปิดแอปไม่ได้ · ลองใหม่ หรือแจ้งผู้จัดการ', true); }
   function offline() { clearTimeout(slow_), clearTimeout(afterLoad); say(OFFLINE, true); }
   addEventListener('message', function (e) {
-    if (ready || !frame || !e.data || !fromApp(e.origin)) return;
+    if (!e.data) return;
+    if (ready) { afterReady(e); return; }
+    if (!frame || !fromApp(e.origin)) return;
     if (e.data.vps === 'bad') {
       // the app said the link is wrong or was stopped: say so, and forget it if it is the one kept on this device
       ready = true; clearTimeout(slow_); clearTimeout(afterLoad); stopCaption();
@@ -141,16 +314,19 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font-family
     }
     if (e.data.vps !== 'ready') return;
     ready = true; clearTimeout(slow_); clearTimeout(afterLoad); stopCaption();
+    appWin = e.source; appOrigin = e.origin; // the app's own frame: the scan lock talks only to it
     if (toSave) { try { localStorage.setItem(SAVED, toSave); } catch (x) {} }
+    var held = lock(true); // scan lock on for this link: it covers the app before the splash fades
     wait.classList.add('done');
     freeSplash();
-    if (frame.focus) frame.focus(); // keyboard goes straight into the app (PIN box)
+    if (!held && frame.focus) frame.focus(); // keyboard goes straight into the app (PIN box)
+    sendBio();
   });
   function open() {
     if (isOff()) { offline(); return; } // no internet: say so at once, do not wait for a timeout
     msg.hidden = true; retry.hidden = true; wait.classList.remove('done'); wait.classList.remove('err');
     if (frame) frame.remove();
-    ready = false; clearTimeout(slow_); clearTimeout(afterLoad); stopCaption();
+    ready = false; appWin = null; appOrigin = ''; clearTimeout(slow_); clearTimeout(afterLoad); stopCaption();
     frame = document.createElement('iframe');
     frame.id = 'app'; frame.title = 'VPS Leads';
     frame.allow = 'clipboard-read; clipboard-write; fullscreen';
