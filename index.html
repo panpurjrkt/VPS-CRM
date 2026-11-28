@@ -2,7 +2,7 @@
 <html lang="th">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>VPS Leads</title>
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
@@ -26,6 +26,8 @@
 :root{--hb:max(0px,calc(env(safe-area-inset-bottom,0px) - 12px));--bg:#F4F9FD;--panel:#FFFFFF;--ink:#0C1322;--muted:#5B6476;--canvas:var(--bg);color-scheme:light dark}
 @media (prefers-color-scheme:dark){:root{--bg:#0C1322;--panel:#151E31;--ink:#E8EEF8;--muted:#98A2B5}}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Noto Sans Thai",sans-serif;overflow:hidden}
+/* an app, not a web page: the screen does not rubber-band (that dragged the app's bottom menu up and down) and does not pinch-zoom */
+html,body{overscroll-behavior:none;touch-action:pan-x pan-y}
 /* The app sits clear of the iPhone home bar and the notch sides (landscape). --hb: the home-bar strip, 12px slimmer than the full inset
    (the bar itself is only ~13px tall at the very bottom), so the bottom menu sits close to it like a native tab bar; the app adds none of its own (html.inhome).
    An iframe is a replaced element: width:auto would make it 300px wide whatever left/right say, so the width is spelled out. */
@@ -166,11 +168,17 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font-family
       (LOCAL.test(APP) && origin === APP.replace(/\/$/, ''));
   }
   var frame = null, ready = false, slow_ = null, afterLoad = null, appWin = null, appOrigin = '';
+  // the sender must be inside the iframe this page made (any googleusercontent.com page could otherwise pose as the app and
+  // be handed the sign-in); window.parent is readable across origins, so walk up from the sender to our frame
+  function inFrame(w) {
+    try { for (var i = 0; i < 6 && w; i++) { if (frame && w === frame.contentWindow) return true; if (w === w.parent) return false; w = w.parent; } } catch (x) {}
+    return false;
+  }
 
   // ---- Scan lock: fingerprint / Face ID / Windows Hello, turned on or off per link in the app's settings, kept only on this device ----
   // It lives here, in the top page, because browsers allow a scan only there (Google shows the app in frames inside frames).
   // Kept here: the id of a sign-in key (passkey) the device made for this site. Fingerprints and faces never leave the device.
-  // It is a screen lock in front of the app: the branch / personal PIN sign-in behind it stays exactly as it was.
+  // With the lock on, a passed scan signs the device in instead of the PIN: this page keeps the app's sign-in and gives it back only after a scan.
   var BIOKEY = 'vps-bio', AWAY = 5 * 60000; // locks again when the app comes back after being away this long
   var who = (function () { var p = new URLSearchParams(qs); return p.has('o') ? 'o' : p.has('p') ? 'p:' + p.get('p') : p.has('b') ? 'b:' + String(p.get('b')).toUpperCase() : ''; })();
   var plat = (function () { var u = navigator.userAgent || '', mac = /Macintosh/.test(u);
@@ -180,9 +188,11 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font-family
   function bioGet() { var r = who && bioAll()[who]; return r && r.id ? r : null; }
   function bioPut(rec) { var a = bioAll(); if (rec) a[who] = rec; else delete a[who]; try { localStorage.setItem(BIOKEY, JSON.stringify(a)); return true; } catch (e) { return false; } }
   var bioCan = null;
+  // talk: false when the app says the sheet's homeUrl is not this page's address (it could not hear us, nor we it): no lock for this load
+  var talk = true;
   function canBio() {
     if (bioCan !== null) return Promise.resolve(bioCan);
-    if (!who || !window.isSecureContext || !window.PublicKeyCredential || !PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable) return Promise.resolve(bioCan = false);
+    if (!talk || !who || !window.isSecureContext || !window.PublicKeyCredential || !PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable) return Promise.resolve(bioCan = false);
     return PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable().then(function (v) { return (bioCan = !!v); }, function () { return (bioCan = false); });
   }
   function b64u(buf) { var s = '', b = new Uint8Array(buf); for (var i = 0; i < b.length; i++) s += String.fromCharCode(b[i]); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
@@ -203,21 +213,30 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font-family
   document.getElementById('locks').textContent = 'ใช้ ' + plat + ' เพื่อเปิดแอป';
   lockGo.setAttribute('aria-label', 'สแกน ' + plat + ' เพื่อเปิดแอป');
   document.getElementById('biot').textContent = 'ล็อกแอปด้วย ' + plat + '?';
-  document.getElementById('bios').textContent = 'ทุกครั้งที่เปิดแอป หรือกลับมาหลังออกไปเกิน 5 นาที ต้องสแกนก่อน · ใช้เฉพาะเครื่องนี้ · ลายนิ้วมือและใบหน้าไม่ถูกส่งไปไหน';
-  var locked = false, scanning = false, hiddenAt = 0, pinWait = null, bioName = '';
+  document.getElementById('bios').textContent = 'ทุกครั้งที่เปิดแอป หรือกลับมาหลังออกไปเกิน 5 นาที สแกนแทนการใส่ PIN · ใช้เฉพาะเครื่องนี้ · ลายนิ้วมือและใบหน้าไม่ถูกส่งไปไหน';
+  var locked = false, scanning = false, hiddenAt = 0, pinWait = null, bioName = '', pinAsked = false;
   function hideApp(on) { if (!frame) return; frame.inert = on; if (on) frame.setAttribute('aria-hidden', 'true'); else frame.removeAttribute('aria-hidden'); }
-  function toApp() { if (!locked && bioEl.hidden) { hideApp(false); if (frame && frame.focus) frame.focus(); } }
+  // the app's PIN screen showing: keys stay on this page and are passed on (a page inside Google's frames cannot take the
+  // keyboard by itself, so on a computer the PIN could not be typed before clicking into it); otherwise the app gets focus
+  var pinOn = false;
+  function toApp() {
+    if (locked || !bioEl.hidden) return;
+    hideApp(false);
+    // never frame.focus(): focus inside Google's frame never reaches the PIN box, and a PIN screen may appear a moment later
+    var a = document.activeElement; if (a && a !== document.body && a.blur) a.blur();
+  }
   function lock(auto) {
-    if (!bioGet()) return false;
-    locked = true; clearTimeout(pinWait); lockM.textContent = ''; lockEl.classList.remove('fade'); lockEl.hidden = false; hideApp(true);
+    if (!talk || !bioGet()) return false;
+    locked = true; pinAsked = false; clearTimeout(pinWait); lockM.textContent = ''; lockEl.classList.remove('fade'); lockEl.hidden = false; hideApp(true);
     lockGo.focus();
     if (auto) scan(true);
     return true;
   }
-  function unlock() {
+  function unlock(scanned) {
     stopScan();
     locked = false; lockEl.classList.add('fade');
     setTimeout(function () { if (!locked) lockEl.hidden = true; }, 260);
+    if (scanned) giveTok();
     toApp();
   }
   // a scan still waiting when the lock lifts another way (ใช้ PIN แทน) is called off, and its late answer ignored
@@ -230,27 +249,39 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font-family
     scanning = true; lockGo.disabled = true; lockM.textContent = quiet ? '' : 'กำลังสแกน…';
     var ch = rnd(32), id = ++scanId, opt = { publicKey: { challenge: ch, allowCredentials: [{ type: 'public-key', id: unb64u(rec.id), transports: ['internal'] }], userVerification: 'required', timeout: 60000 } };
     if (typeof AbortController === 'function') { scanStop = new AbortController(); opt.signal = scanStop.signal; }
-    navigator.credentials.get(opt)
+    var p; try { p = navigator.credentials.get(opt); } catch (x) { p = Promise.reject(x); } // no WebAuthn any more: a message, not a stuck splash
+    p
       .then(function (c) {
         if (id !== scanId) return;
         scanning = false; lockGo.disabled = false; scanStop = null;
-        if (c && checked(c, ch, 'webauthn.get')) { lockM.textContent = ''; unlock(); } else lockM.textContent = 'สแกนไม่ผ่าน · แตะปุ่มเพื่อลองใหม่';
+        if (c && checked(c, ch, 'webauthn.get')) { lockM.textContent = ''; unlock(true); } else lockM.textContent = 'สแกนไม่ผ่าน · แตะปุ่มเพื่อลองใหม่';
+        if (locked) lockGo.focus(); // disabling the button moved focus to the page: put it back for Enter / Space
       }, function (e) {
         if (id !== scanId) return;
         scanning = false; lockGo.disabled = false; scanStop = null;
         // the first, automatic try may be refused just because nobody has tapped yet (Safari): only ask for a tap then
-        lockM.textContent = quiet ? 'แตะปุ่มเพื่อสแกน' : e && e.name === 'NotAllowedError' ? 'ยังไม่ได้สแกน · แตะปุ่มเพื่อลองใหม่' : 'สแกนไม่ได้ · แตะปุ่มเพื่อลองใหม่ หรือใช้ PIN แทน';
+        if (locked) lockGo.focus();
+        lockM.textContent = quiet && e && e.name === 'NotAllowedError' ? 'แตะปุ่มเพื่อสแกน' : e && e.name === 'NotAllowedError' ? 'ยังไม่ได้สแกน · แตะปุ่มเพื่อลองใหม่' : 'สแกนไม่ได้ · แตะปุ่มเพื่อลองใหม่ หรือใช้ PIN แทน';
       });
   }
   lockGo.addEventListener('click', function () { scan(false); });
   // "ใช้ PIN แทน": the app signs this device out (unsent work stays) and shows its PIN screen; only once it says so does the lock lift
   lockPin.addEventListener('click', function () {
     if (!appWin) { lockM.textContent = 'แอปยังเปิดไม่เสร็จ · รอสักครู่'; return; }
-    lockM.textContent = 'กำลังเปิดหน้าใส่ PIN…';
+    lockM.textContent = 'กำลังเปิดหน้าใส่ PIN…'; pinAsked = true; // pin-ok lifts the lock only after this
     clearTimeout(pinWait);
     pinWait = setTimeout(function () { if (locked) lockM.textContent = 'เปิดหน้าใส่ PIN ไม่ได้ · ปิดแล้วเปิดแอปใหม่'; }, 5000);
+    keepTok('');
     try { appWin.postMessage({ vps: 'pin' }, appOrigin); } catch (x) {}
   });
+  // with the lock on, this page keeps a copy of the app's sign-in for this link and gives it back only after a passed scan,
+  // so the scan replaces the PIN (the app's own storage inside Google's frames may not last on iPhone)
+  function keepTok(t, exp) { var rec = talk && bioGet(); if (!rec) return; if (t) { rec.tok = t; rec.texp = Number(exp) || 0; } else { delete rec.tok; delete rec.texp; } bioPut(rec); }
+  function giveTok() {
+    var rec = talk && bioGet(); if (!appWin || locked || !rec || !rec.tok) return;
+    if (rec.texp && rec.texp < Date.now()) { keepTok(''); return; }
+    try { appWin.postMessage({ vps: 'tok', t: rec.tok }, appOrigin); } catch (x) {}
+  }
   function sendBio(done) {
     if (!appWin) return;
     canBio().then(function (can) { try { appWin.postMessage({ vps: 'bio', can: can, on: !!bioGet(), label: plat, done: done || '' }, appOrigin); } catch (x) {} });
@@ -286,14 +317,38 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font-family
   }
   // after the app has opened, only the frame that said "ready" is listened to
   function afterReady(e) {
-    if (!appWin || e.source !== appWin) return;
+    if (!appWin || e.source !== appWin || e.origin !== appOrigin) return;
     var d = e.data;
     if (d.vps === 'bio-set') {
       if (locked || !bioEl.hidden) return;
       canBio().then(function (can) { if (!can) sendBio(); else if (d.on) askOn(typeof d.name === 'string' ? d.name.slice(0, 60) : ''); else turnOff(); });
-    } else if (d.vps === 'bio-ask') sendBio();
-    else if (d.vps === 'pin-ok') { clearTimeout(pinWait); if (locked) unlock(); }
+    } else if (d.vps === 'bio-ask') { sendBio(); giveTok(); }
+    else if (d.vps === 'pin-ok') { clearTimeout(pinWait); if (locked && pinAsked) { pinAsked = false; unlock(); } }
+    else if (d.vps === 'who') {
+      // the app names its own link once (the address could be read two ways, here and on Google's side): trust that
+      if (typeof d.id !== 'string' || d.id === who) return;
+      who = d.id.slice(0, 40); bioCan = null;
+      if (!locked) lock(true); else if (!bioGet()) unlock(); else { stopScan(); scan(true); } // the scan already asked was for the other link's key
+      sendBio();
+    }
+    else if (d.vps === 'tok') { if (typeof d.t === 'string' && d.t.length < 4000) keepTok(d.t, d.exp); }
+    else if (d.vps === 'pinshow') pinOn = !!d.on;
   }
+  function typing() { return talk && pinOn && appWin && !locked && bioEl.hidden && document.activeElement !== frame; }
+  addEventListener('keydown', function (e) {
+    if (!typing() || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (/^(?:Digit|Numpad)\d$/.test(e.code || '') || /^\d$/.test(e.key) || e.key === 'Backspace' || e.key === 'Escape' || (e.key && e.key.length === 1)) {
+      e.preventDefault();
+      try { appWin.postMessage({ vps: 'pinkey', key: e.key, code: e.code || '' }, appOrigin); } catch (x) {}
+    }
+  });
+  addEventListener('paste', function (e) {
+    if (!typing()) return;
+    var t = (e.clipboardData && e.clipboardData.getData('text')) || '';
+    if (t) { e.preventDefault(); try { appWin.postMessage({ vps: 'pinpaste', text: t.slice(0, 40) }, appOrigin); } catch (x) {} }
+  });
+  // iPhone Safari ignores user-scalable=no: its own pinch gesture events are stopped here
+  if (window.matchMedia && matchMedia('(pointer:coarse)').matches) addEventListener('gesturestart', function (e) { e.preventDefault(); });
   addEventListener('visibilitychange', function () { // fired at the document; it bubbles up to the window
     if (document.hidden) { if (!hiddenAt) hiddenAt = Date.now(); return; }
     var away = hiddenAt ? Date.now() - hiddenAt : 0; hiddenAt = 0;
@@ -304,7 +359,7 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font-family
   addEventListener('message', function (e) {
     if (!e.data) return;
     if (ready) { afterReady(e); return; }
-    if (!frame || !fromApp(e.origin)) return;
+    if (!frame || !fromApp(e.origin) || !inFrame(e.source)) return;
     if (e.data.vps === 'bad') {
       // the app said the link is wrong or was stopped: say so, and forget it if it is the one kept on this device
       ready = true; clearTimeout(slow_); clearTimeout(afterLoad); stopCaption();
@@ -315,11 +370,17 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font-family
     if (e.data.vps !== 'ready') return;
     ready = true; clearTimeout(slow_); clearTimeout(afterLoad); stopCaption();
     appWin = e.source; appOrigin = e.origin; // the app's own frame: the scan lock talks only to it
+    // ho: the home address the app was given; if it is not this page the two cannot talk, so the lock stays off for this load
+    if (typeof e.data.ho === 'string' && e.data.ho !== location.origin) {
+      talk = false;
+      try { console.warn('VPS Leads: homeUrl in the sheet (' + e.data.ho + ') is not this page (' + location.origin + ')'); } catch (x) {}
+    }
     if (toSave) { try { localStorage.setItem(SAVED, toSave); } catch (x) {} }
     var held = lock(true); // scan lock on for this link: it covers the app before the splash fades
     wait.classList.add('done');
     freeSplash();
-    if (!held && frame.focus) frame.focus(); // keyboard goes straight into the app (PIN box)
+    // keyboard: stays on this page, which passes keys on to the app's PIN screen (see typing()); no focus() into Google's frame
+    if (!held && document.activeElement && document.activeElement !== document.body && document.activeElement.blur) document.activeElement.blur();
     sendBio();
   });
   function open() {
